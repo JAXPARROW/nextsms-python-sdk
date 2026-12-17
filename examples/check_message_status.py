@@ -1,16 +1,16 @@
 """
-Example: check delivery status of a previously sent message.
+Example: find the delivery status of a message you sent.
+
+Logs can't be filtered by messageId, so narrow the search: by the reference
+you sent it with (exact), or by recipient and date.
 """
 
-from nextsms import NextSMS
+from nextsms import NextSMS, statuses
 
-MESSAGE_ID = "msg_20240423_123456"
-
-with NextSMS(username="YOUR_USERNAME", password="YOUR_PASSWORD") as sms:
-    response = sms.get_message_status(MESSAGE_ID)
-    if response:
-        d = response.data
-        print(
-            f"Message {d['message_id']} to {d['recipient']}: "
-            f"{d['status']} (delivered_at={d.get('delivered_at', 'N/A')})"
-        )
+with NextSMS(api_token="YOUR_API_TOKEN") as sms:
+    response = sms.get_message_status("391959657196823182", reference="order-1001")
+    if response.data["results"]:
+        entry = response.data["results"][0]
+        print(f"{entry['to']}: {entry['status']['name']} -> {statuses.status_outcome(entry['status'])}")
+    else:
+        print("Not found in the fetched log page")

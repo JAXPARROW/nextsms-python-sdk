@@ -1,7 +1,8 @@
 """
-NextSMS Python SDK — enterprise-ready client for the NextSMS API.
+NextSMS Python SDK: client for the NextSMS API (Tanzania), v1 and v2.
 """
 
+from . import statuses, webhooks
 from .client import NextSMSClient, NextSMSResponse
 from .sms import SMSMixin
 from .reseller import ResellerMixin
@@ -16,7 +17,9 @@ from .exceptions import (
     NextSMSConnectionError,
     NextSMSAmbiguousResponseError,
     NextSMSServerError,
+    NextSMSWebhookError,
 )
+from .webhooks import DeliveryCallback, ReplyCallback, parse_callback
 
 
 class NextSMS(NextSMSClient, SMSMixin, ResellerMixin):
@@ -27,32 +30,32 @@ class NextSMS(NextSMSClient, SMSMixin, ResellerMixin):
 
         from nextsms import NextSMS
 
-        sms = NextSMS(username="YOUR_USERNAME", password="YOUR_PASSWORD")
+        sms = NextSMS(api_token="YOUR_API_TOKEN")   # API v2
+        # or: NextSMS(username="...", password="...")  # API v1
 
-        # Health check
-        print(sms.is_healthy())
-
-        # Send SMS
         resp = sms.send_sms(
             sender_id="YOUR_SENDER_ID",
             recipient="255712345678",
             message="Hello from NextSMS SDK!",
+            reference="order-1001",
         )
-        print(resp.data["message_id"])
+        print(resp.message_ids)
 
-        # Bulk send
+        # Same text to many numbers
         resp = sms.send_bulk_sms(
             sender_id="YOUR_SENDER_ID",
             recipients=["255712345678", "255712345679"],
             message="Bulk hello!",
         )
-        print(resp.data["batch_id"])
+
+        # Find it again later
+        sms.get_logs(reference="order-1001")
 
         sms.close()
     """
 
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "NextSMS",
@@ -68,4 +71,10 @@ __all__ = [
     "NextSMSConnectionError",
     "NextSMSAmbiguousResponseError",
     "NextSMSServerError",
+    "NextSMSWebhookError",
+    "DeliveryCallback",
+    "ReplyCallback",
+    "parse_callback",
+    "statuses",
+    "webhooks",
 ]

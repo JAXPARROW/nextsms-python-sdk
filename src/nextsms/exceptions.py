@@ -69,3 +69,9 @@ class NextSMSServerError(NextSMSAPIError):
     automatically: the server may have processed the request before failing.
     """
     pass
+
+
+class NextSMSWebhookError(NextSMSError):
+    """A callback could not be trusted or parsed (wrong token, bad JSON,
+    missing messageId). Answer it with HTTP 401/400 and do not act on it."""
+    pass

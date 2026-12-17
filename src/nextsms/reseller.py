@@ -83,8 +83,12 @@ class ResellerMixin:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _validate_reseller_params(email: str, smscount: int) -> None:
+    def _validate_reseller_params(self, email: str, smscount: int) -> None:
+        if getattr(self, "api_version", "v1") != "v1":
+            raise NextSMSValidationError(
+                "Reseller endpoints exist only in API v1: create the client with "
+                "username and password"
+            )
         if not email or not email.strip():
             raise NextSMSValidationError("email cannot be empty")
         if not isinstance(smscount, int) or smscount <= 0:

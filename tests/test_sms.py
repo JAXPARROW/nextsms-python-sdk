@@ -1,6 +1,6 @@
 """
-Tests for SMS functionality — send_sms, send_bulk_sms,
-get_message_status, get_balance, validate_number.
+Tests for SMS functionality (API v1 paths): send_sms, send_bulk_sms,
+get_message_status, get_logs, get_balance, validate_number.
 """
 
 import pytest
@@ -45,25 +45,66 @@ class TestSendSMS:
             }
         )
 
-    def test_optional_callback_url_included(self):
-        self.client.send_sms(
-            sender_id="NANOTECH",
-            recipient="255712345678",
-            message="Hello",
-            callback_url="https://example.com/dlr",
-        )
+    def test_callback_url_warns_and_is_not_sent(self):
+        # NextSMS has no per-request callback field; it is set in the dashboard.
+        with pytest.warns(DeprecationWarning, match="dashboard"):
+            self.client.send_sms(
+                sender_id="NANOTECH",
+                recipient="255712345678",
+                message="Hello",
+                callback_url="https://example.com/dlr",
+            )
         _, kwargs = self.client.http.request.call_args
-        assert kwargs["json"]["notifyUrl"] == "https://example.com/dlr"
+        assert "notifyUrl" not in kwargs["json"]
 
-    def test_schedule_time_included(self):
+    def test_schedule_time_utc_becomes_eat_date_and_time(self):
         self.client.send_sms(
             sender_id="NANOTECH",
             recipient="255712345678",
             message="Scheduled",
-            schedule_time="2024-05-01T10:00:00Z",
+            schedule_time="2024-05-01T22:30:00Z",
         )
         _, kwargs = self.client.http.request.call_args
-        assert kwargs["json"]["sendAt"] == "2024-05-01T10:00:00Z"
+        assert kwargs["json"]["date"] == "2024-05-02"
+        assert kwargs["json"]["time"] == "01:30"
+        assert "sendAt" not in kwargs["json"]
+
+    def test_naive_schedule_time_is_eat(self):
+        from datetime import datetime
+        self.client.send_sms(
+            sender_id="NANOTECH", recipient="255712345678", message="x",
+            schedule_time=datetime(2026, 12, 24, 9, 5),
+        )
+        _, kwargs = self.client.http.request.call_args
+        assert (kwargs["json"]["date"], kwargs["json"]["time"]) == ("2026-12-24", "09:05")
+
+    def test_bad_schedule_time_raises(self):
+        with pytest.raises(NextSMSValidationError, match="ISO"):
+            self.client.send_sms(sender_id="NANOTECH", recipient="255712345678",
+                                 message="x", schedule_time="tomorrow")
+
+    def test_reference_and_flash_included(self):
+        self.client.send_sms(sender_id="NANOTECH", recipient="255712345678",
+                             message="x", reference="tx-55817", flash=True)
+        _, kwargs = self.client.http.request.call_args
+        assert kwargs["json"]["reference"] == "tx-55817"
+        assert kwargs["json"]["flash"] == 1
+
+    def test_reference_with_space_raises(self):
+        with pytest.raises(NextSMSValidationError, match="reference"):
+            self.client.send_sms(sender_id="NANOTECH", recipient="255712345678",
+                                 message="x", reference="tx 1")
+
+    def test_reference_too_long_raises(self):
+        with pytest.raises(NextSMSValidationError, match="reference"):
+            self.client.send_sms(sender_id="NANOTECH", recipient="255712345678",
+                                 message="x", reference="r" * 51)
+
+    def test_test_flag_uses_test_path(self):
+        self.client.send_sms(sender_id="NANOTECH", recipient="255712345678",
+                             message="x", test=True)
+        args, _ = self.client.http.request.call_args
+        assert args == ("POST", "api/sms/v1/test/text/single")
 
     def test_local_format_phone_accepted(self):
         self.client.send_sms(
@@ -83,12 +124,23 @@ class TestSendSMS:
             )
 
     def test_message_too_long_raises(self):
+        # 15 GSM parts x 153 = 2295 characters is the most NextSMS accepts.
         with pytest.raises(NextSMSValidationError, match="too long"):
             self.client.send_sms(
                 sender_id="NANOTECH",
                 recipient="255712345678",
-                message="x" * 1601,
+                message="x" * 2296,
             )
+
+    def test_fifteen_gsm_parts_accepted(self):
+        self.client.send_sms(sender_id="NANOTECH", recipient="255712345678",
+                             message="x" * 2295)
+        self.client.http.request.assert_called_once()
+
+    def test_unicode_limit_is_ten_parts(self):
+        with pytest.raises(NextSMSValidationError, match="UNICODE"):
+            self.client.send_sms(sender_id="NANOTECH", recipient="255712345678",
+                                 message="\u2019" * 671)
 
     def test_empty_sender_id_raises(self):
         with pytest.raises(NextSMSValidationError):
@@ -133,8 +185,9 @@ class TestSendBulkSMS:
             recipients=["255712345678", "255712345679"],
             message="Bulk hello",
         )
+        # Same text to many numbers = the single endpoint with a list in "to".
         self.client.http.request.assert_called_once_with(
-            "POST", "api/sms/v1/text/multi", json={
+            "POST", "api/sms/v1/text/single", json={
                 "from": "NANOTECH",
                 "to": ["255712345678", "255712345679"],
                 "text": "Bulk hello",
@@ -173,7 +226,13 @@ class TestGetMessageStatus:
     def test_calls_logs_endpoint_without_filters(self):
         self.client.get_message_status("msg_123")
         self.client.http.request.assert_called_once_with(
-            "GET", "api/sms/v1/logs", params={"limit": 100}
+            "GET", "api/sms/v1/logs", params={"limit": 200}
+        )
+
+    def test_reference_narrows_the_lookup(self):
+        self.client.get_message_status("msg_123", reference="tx-1")
+        self.client.http.request.assert_called_once_with(
+            "GET", "api/sms/v1/logs", params={"limit": 200, "reference": "tx-1"}
         )
 
     def test_calls_logs_endpoint_with_filters(self):
@@ -220,7 +279,25 @@ class TestGetLogs:
     def test_calls_logs_endpoint_without_filters(self):
         self.client.get_logs()
         self.client.http.request.assert_called_once_with(
-            "GET", "api/sms/v1/logs", params={"limit": 500}
+            "GET", "api/sms/v1/logs", params={"limit": 200}
+        )
+
+    def test_limit_above_api_max_is_capped(self):
+        # 0.2.0 callers passed limit=500; the API never returns more than 200.
+        self.client.get_logs(limit=500)
+        self.client.http.request.assert_called_once_with(
+            "GET", "api/sms/v1/logs", params={"limit": 200}
+        )
+
+    def test_all_filters(self):
+        from datetime import date
+        self.client.get_logs(sent_since=date(2026, 12, 1), offset=200, sender="NanoBill",
+                             reference="tx-1", channel="sms")
+        self.client.http.request.assert_called_once_with(
+            "GET", "api/sms/v1/logs", params={
+                "limit": 200, "sentSince": "2026-12-01", "offset": 200,
+                "from": "NanoBill", "reference": "tx-1", "channel": "sms",
+            }
         )
 
     def test_calls_logs_endpoint_with_filters(self):
@@ -259,18 +336,15 @@ class TestValidateNumber:
     def setup_method(self):
         self.client = _make_client()
 
-    def test_calls_validate_endpoint(self):
-        self.client.validate_number("255712345678")
-        self.client.http.request.assert_called_once_with(
-            "POST", "api/sms/v1/validate-number", json={"phone_number": "255712345678"}
-        )
-
-    def test_local_format_cleaned_before_call(self):
-        self.client.validate_number("0712345678")
-        _, kwargs = self.client.http.request.call_args
-        assert kwargs["json"]["phone_number"] == "255712345678"
+    # NextSMS has no validation endpoint: validate_number is local-only now.
+    def test_validates_locally_without_api_call(self):
+        with pytest.warns(DeprecationWarning):
+            resp = self.client.validate_number("0712345678")
+        assert resp.data["phone_number"] == "255712345678"
+        assert resp.data["valid"] is True
+        self.client.http.request.assert_not_called()
 
     def test_invalid_phone_raises_before_api_call(self):
-        with pytest.raises(NextSMSValidationError):
+        with pytest.warns(DeprecationWarning), pytest.raises(NextSMSValidationError):
             self.client.validate_number("not-a-number")
         self.client.http.request.assert_not_called()

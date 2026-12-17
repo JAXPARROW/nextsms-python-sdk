@@ -1,20 +1,25 @@
 """
 Example: send a single SMS.
+
+Give it a reference (your own id, max 50 chars, no spaces) so you can find
+the message again with get_logs(reference=...).
 """
 
-from nextsms import NextSMS, NextSMSValidationError, NextSMSInsufficientBalanceError
+from nextsms import NextSMS, NextSMSInsufficientBalanceError, NextSMSValidationError, statuses
 
-with NextSMS(username="YOUR_USERNAME", password="YOUR_PASSWORD") as sms:
+with NextSMS(api_token="YOUR_API_TOKEN") as sms:
     try:
         response = sms.send_sms(
             sender_id="YOUR_SENDER_ID",
             recipient="255712345678",
             message="Hello from NextSMS Python SDK!",
-            callback_url="https://yourdomain.com/webhooks/sms/dlr",
+            reference="order-1001",
         )
-        if response:
-            print(f"Sent! message_id={response.data['message_id']}")
+        # A 200 can still reject a number: check each recipient's status.
+        for m in response.data["messages"]:
+            outcome = statuses.status_outcome(m["status"])
+            print(f"{m['to']}: {m['status']['name']} ({outcome}) id={m.get('messageId')}")
     except NextSMSValidationError as e:
         print(f"Validation error: {e}")
     except NextSMSInsufficientBalanceError:
-        print("Not enough SMS credits.")
+        print("Not enough SMS credits: nothing was sent.")

@@ -119,13 +119,16 @@ class TestContextManager:
 
 
 class TestTestMode:
-    def test_test_mode_uses_test_url(self):
-        from nextsms.utils.http_client import TEST_BASE_URL
+    def test_test_mode_sends_to_test_path_on_live_host(self):
+        from nextsms.utils.http_client import BASE_URL
         with patch(PATCH_TARGET) as cls:
             cls.return_value = Mock()
-            NextSMS(username="u", password="p", test_mode=True)
+            c = NextSMS(username="u", password="p", test_mode=True)
             _, init_kwargs = cls.call_args
-            assert init_kwargs.get("base_url") == TEST_BASE_URL
+            assert init_kwargs.get("base_url") == BASE_URL
+        assert c._send_path("single") == "api/sms/v1/test/text/single"
+        assert c._send_path("single", test=False) == "api/sms/v1/text/single"
+        assert c._read_path("logs") == "api/sms/v1/logs"
 
     def test_live_mode_uses_live_url(self):
         from nextsms.utils.http_client import BASE_URL
@@ -134,3 +137,99 @@ class TestTestMode:
             NextSMS(username="u", password="p", test_mode=False)
             _, init_kwargs = cls.call_args
             assert init_kwargs.get("base_url") == BASE_URL
+
+
+class TestAuthAndVersion:
+    def _make(self, **kw):
+        with patch(PATCH_TARGET) as cls:
+            cls.return_value = Mock()
+            c = NextSMS(**kw)
+            return c, cls.call_args[1]
+
+    def test_token_selects_v2_and_passes_token(self):
+        c, init = self._make(api_token="tok")
+        assert c.api_version == "v2"
+        assert init["api_token"] == "tok"
+        assert c._send_path("single") == "api/sms/v2/text/single"
+        assert c._send_path("multi", "mobile", test=True) == "api/mobile/v2/test/text/multi"
+        assert c._read_path("balance") == "api/v2/balance"
+        assert c._read_path("reports") == "api/v2/reports"
+
+    def test_username_password_selects_v1(self):
+        c, init = self._make(username="u", password="p")
+        assert c.api_version == "v1"
+        assert init["api_token"] is None
+        assert c._read_path("balance") == "api/sms/v1/balance"
+
+    def test_no_credentials_raises(self):
+        from nextsms.exceptions import NextSMSValidationError
+        with pytest.raises(NextSMSValidationError):
+            self._make(username="u")
+
+    def test_v1_with_token_raises(self):
+        from nextsms.exceptions import NextSMSValidationError
+        with pytest.raises(NextSMSValidationError):
+            self._make(api_token="tok", api_version="v1")
+
+    def test_mobile_channel_needs_v2(self):
+        from nextsms.exceptions import NextSMSValidationError
+        c, _ = self._make(username="u", password="p")
+        with pytest.raises(NextSMSValidationError, match="v2"):
+            c._send_path("single", "mobile")
+
+    def test_unknown_channel_raises(self):
+        from nextsms.exceptions import NextSMSValidationError
+        c, _ = self._make(api_token="t")
+        with pytest.raises(NextSMSValidationError):
+            c._send_path("single", "fax")
+
+
+class TestRealHTTPAuth:
+    """PooledHTTPClient builds the right auth on a real requests.Session."""
+
+    def test_bearer_header(self):
+        from nextsms.utils.http_client import PooledHTTPClient
+        import requests
+        h = PooledHTTPClient(api_token="abc")
+        prepared = h.session.prepare_request(requests.Request("GET", "https://example.invalid/x"))
+        assert prepared.headers["Authorization"] == "Bearer abc"
+        assert "abc" not in repr(h.session.auth)
+
+    def test_basic_auth(self):
+        from nextsms.utils.http_client import PooledHTTPClient
+        h = PooledHTTPClient(username="u", password="p")
+        assert h.session.auth == ("u", "p")
+        assert "Authorization" not in h.session.headers
+
+    def test_neither_raises(self):
+        from nextsms.utils.http_client import PooledHTTPClient
+        with pytest.raises(ValueError):
+            PooledHTTPClient()
+
+
+class TestHandleResponseExtras:
+    def setup_method(self):
+        with patch(PATCH_TARGET) as cls:
+            cls.return_value = Mock()
+            self.client = NextSMS(api_token="t")
+
+    def test_html_429_gives_short_message(self):
+        resp = _make_response(429, text="<html><head><title>429 Too Many Requests</title></head></html>")
+        resp.reason = "Too Many Requests"
+        with pytest.raises(NextSMSRateLimitError) as ei:
+            self.client._handle_response(resp)
+        assert str(ei.value) == "HTTP 429 Too Many Requests"
+
+    def test_422_is_api_error_with_errors(self):
+        body = {"message": "The from field is required.", "errors": {"from": ["The from field is required."]}}
+        with pytest.raises(NextSMSAPIError) as ei:
+            self.client._handle_response(_make_response(422, body))
+        assert ei.value.code == "VALIDATION_ERROR"
+        assert ei.value.response_data["errors"]["from"]
+
+    def test_message_ids_are_exact_strings(self):
+        resp = self.client._handle_response(_make_response(200, {"messages": [
+            {"to": "255712345678", "messageId": 7391827364512378881, "status": {"id": 51}},
+            {"to": "25571234", "status": {"id": 69, "groupName": "REJECTED"}},
+        ]}))
+        assert resp.message_ids == ["7391827364512378881"]

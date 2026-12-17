@@ -1,10 +1,10 @@
 """
-Example: health check — verify the API is reachable and credentials are valid.
+Example: health check, verify the API is reachable and credentials are valid.
 """
 
 from nextsms import NextSMS
 
-client = NextSMS(username="YOUR_USERNAME", password="YOUR_PASSWORD")
+client = NextSMS(api_token="YOUR_API_TOKEN")
 
 if client.is_healthy():
     print("NextSMS API is up and credentials are valid.")

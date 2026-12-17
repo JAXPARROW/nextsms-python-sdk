@@ -98,3 +98,16 @@ class TestDeductCustomer:
         with pytest.raises(NextSMSValidationError):
             self.client.deduct_customer(email="customer@example.com", smscount=0)
         self.client.http.request.assert_not_called()
+
+
+def test_reseller_refused_on_v2_client():
+    from unittest.mock import Mock, patch
+    import pytest
+    from nextsms import NextSMS
+    from nextsms.exceptions import NextSMSValidationError
+    with patch("nextsms.client.PooledHTTPClient") as cls:
+        cls.return_value = Mock()
+        c = NextSMS(api_token="t")
+    with pytest.raises(NextSMSValidationError, match="v1"):
+        c.recharge_customer(email="a@b.co", smscount=10)
+    c.http.request.assert_not_called()

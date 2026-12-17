@@ -30,6 +30,7 @@ import ssl
 from typing import Optional
 
 import requests
+import requests.auth
 from requests.adapters import HTTPAdapter
 from urllib3.exceptions import ConnectTimeoutError, ProxyError
 from urllib3.util.retry import Retry
@@ -39,8 +40,7 @@ from ..exceptions import NextSMSAmbiguousResponseError, NextSMSConnectionError
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://messaging-service.co.tz"
-TEST_BASE_URL = "https://messaging-service.co.tz/test"
-SDK_VERSION = "0.2.0"
+SDK_VERSION = "0.3.0"
 
 #: Methods that are safe to repeat: the SDK only uses them for reads
 #: (balance, logs, delivery status).
@@ -214,16 +214,31 @@ _POSSIBLY_DELIVERED = (
 )
 
 
+class BearerAuth(requests.auth.AuthBase):
+    """``Authorization: Bearer <token>`` (NextSMS API v2)."""
+
+    def __init__(self, token: str):
+        self.token = token
+
+    def __call__(self, request):
+        request.headers["Authorization"] = f"Bearer {self.token}"
+        return request
+
+    def __repr__(self) -> str:  # never print the token
+        return "BearerAuth(***)"
+
+
 class PooledHTTPClient:
     """
-    HTTP client with connection pooling, Basic Auth, and safe retry logic.
+    HTTP client with connection pooling, authentication (API token as a
+    Bearer header, or username/password as HTTP Basic), and safe retry logic.
     Reuse a single instance across requests for best performance.
     """
 
     def __init__(
         self,
-        username: str,
-        password: str,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
         base_url: str = BASE_URL,
         timeout: int = 30,
         max_retries: int = DEFAULT_MAX_RETRIES,
@@ -233,7 +248,10 @@ class PooledHTTPClient:
         logger: Optional[logging.Logger] = None,
         backoff_max: float = DEFAULT_BACKOFF_MAX,
         retry_after_max: float = DEFAULT_RETRY_AFTER_MAX,
+        api_token: Optional[str] = None,
     ):
+        if not api_token and not (username and password):
+            raise ValueError("Give an api_token, or both username and password")
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.logger = logger or logging.getLogger(__name__)
@@ -246,7 +264,12 @@ class PooledHTTPClient:
         )
 
         self.session = requests.Session()
-        self.session.auth = (username, password)
+        if api_token:
+            # An auth object, not a plain header: with session.auth unset,
+            # requests would apply ~/.netrc credentials over the header.
+            self.session.auth = BearerAuth(api_token)
+        else:
+            self.session.auth = (username, password)
         self.session.headers.update({
             "Content-Type": "application/json",
             "Accept": "application/json",

@@ -1,27 +1,25 @@
 """
-Example: send one message to multiple recipients.
+Example: send one message to many recipients (one request).
 """
 
-from nextsms import NextSMS, NextSMSValidationError
+from nextsms import NextSMS, NextSMSValidationError, statuses
 
 RECIPIENTS = [
     "255712345678",
     "255712345679",
-    "255712345680",
+    "0712345680",
 ]
 
-with NextSMS(username="YOUR_USERNAME", password="YOUR_PASSWORD") as sms:
+with NextSMS(api_token="YOUR_API_TOKEN") as sms:
     try:
         response = sms.send_bulk_sms(
             sender_id="YOUR_SENDER_ID",
             recipients=RECIPIENTS,
             message="Bulk announcement from NextSMS SDK!",
+            reference="announce-2026-12",
         )
-        if response:
-            data = response.data
-            print(
-                f"Batch submitted — id={data['batch_id']} "
-                f"accepted={data['accepted']} rejected={data['rejected']}"
-            )
+        accepted = [m for m in response.data["messages"]
+                    if statuses.status_outcome(m["status"]) != statuses.FAILED]
+        print(f"Accepted {len(accepted)} of {len(response.data['messages'])}")
     except NextSMSValidationError as e:
         print(f"Validation error: {e}")
